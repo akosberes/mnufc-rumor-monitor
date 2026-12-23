@@ -5,8 +5,10 @@ import os
 import re
 import urllib.parse
 import urllib.request
+import urllib.error
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+
 
 # 1. Configuration
 STATE_FILE = "seen_rumors.json"
@@ -87,6 +89,18 @@ STOPWORDS = {
     "has", "are", "was", "were", "new", "more", "latest", "here", "what", "about",
 }
 
+# UPDATED: Add ScraperAPI key (leave empty to disable fallback)
+SCRAPERAPI_KEY = os.environ.get("SCRAPERAPI_KEY", "")
+SCRAPERAPI_RENDER_JS = os.environ.get("SCRAPERAPI_RENDER_JS", "true").lower() == "true"
+
+# HTTP codes that trigger the scraping API fallback
+BLOCKED_STATUS_CODES = {403, 429, 503, 520, 521, 522, 523}
+CHALLENGE_MARKERS = (
+    "cf-browser-verification",
+    "just a moment...",
+    "enable javascript and cookies",
+    "attention required! | cloudflare",
+)
 
 # 2. HTML Link Extractor (stdlib only)
 class LinkExtractor(HTMLParser):
@@ -117,6 +131,7 @@ class LinkExtractor(HTMLParser):
                 self.links.append((text, self._current_href))
             self._current_href = None
             self._current_text = []
+
 
 
 # 3. State & Deduplication Helpers
@@ -210,7 +225,48 @@ def send_discord_cluster(cluster: list[dict]) -> None:
 
 
 # 5. Pollers
-def fetch_text(url: str, headers: dict | None = None) -> str:
+
+# old simple fetch_text
+
+# def fetch_text(url: str, headers: dict | None = None) -> str:
+#    req_headers = {
+#        "User-Agent": (
+#            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+#            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+#        ),
+#        "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+#    }
+#    if headers:
+#        req_headers.update(headers)
+#    req = urllib.request.Request(url, headers=req_headers)
+#    with urllib.request.urlopen(req, timeout=20) as resp:
+#        return resp.read().decode("utf-8", errors="ignore")
+#
+
+def fetch_via_scraperapi(target_url: str, render_js: bool = True) -> str:
+    """Fallback fetch using ScraperAPI when urllib is blocked or hits JS/Cloudflare."""
+    if not SCRAPERAPI_KEY:
+        raise RuntimeError("SCRAPERAPI_KEY not set; skipping fallback.")
+
+    # Note: ScraperAPI recommends listing parameters before 'url'
+    params = {"api_key": SCRAPERAPI_KEY}
+    if render_js:
+        params["render"] = "true"
+    params["url"] = target_url
+
+    api_url = f"https://api.scraperapi.com?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(api_url, headers={"User-Agent": "MNUFC-Rumor-Monitor/2.0"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read().decode("utf-8", errors="ignore")
+
+
+def looks_blocked(html_text: str) -> bool:
+    """Detect Cloudflare/JS challenge pages returned with HTTP 200."""
+    sample = html_text[:4000].lower()
+    return any(marker in sample for marker in CHALLENGE_MARKERS)
+
+
+def fetch_text(url: str, headers: dict | None = None, allow_fallback: bool = True) -> str:
     req_headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -220,9 +276,25 @@ def fetch_text(url: str, headers: dict | None = None) -> str:
     }
     if headers:
         req_headers.update(headers)
+
     req = urllib.request.Request(url, headers=req_headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return resp.read().decode("utf-8", errors="ignore")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+            if allow_fallback and SCRAPERAPI_KEY and looks_blocked(body):
+                print(f"[INFO] JS/Cloudflare challenge on {url}; retrying via ScraperAPI...")
+                return fetch_via_scraperapi(url, render_js=SCRAPERAPI_RENDER_JS)
+            return body
+    except urllib.error.HTTPError as exc:
+        if allow_fallback and SCRAPERAPI_KEY and exc.code in BLOCKED_STATUS_CODES:
+            print(f"[INFO] HTTP {exc.code} on {url}; retrying via ScraperAPI...")
+            return fetch_via_scraperapi(url, render_js=SCRAPERAPI_RENDER_JS)
+        raise
+    except urllib.error.URLError:
+        if allow_fallback and SCRAPERAPI_KEY:
+            print(f"[INFO] Connection error on {url}; retrying via ScraperAPI...")
+            return fetch_via_scraperapi(url, render_js=SCRAPERAPI_RENDER_JS)
+        raise
 
 
 def poll_sites(seen: set[str]) -> list[dict]:
