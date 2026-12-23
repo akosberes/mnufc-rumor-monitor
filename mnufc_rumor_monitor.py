@@ -8,10 +8,38 @@ import xml.etree.ElementTree as ET
 
 FEEDS = [
     "https://www.mnufc.com/news/topics/transfer-news/",  # swap for RSS if exposed
-    "https://www.transferfeed.com/clubs/minnesota-united/1968",
+    "https://www.transferfeed.com/clubs/minnesota-united/",
+    "https://www.transfermarkt.us/",
+    "https://www.fotmob.com/transfers",
+    "https://www.skysports.com/football/transfer-news",
+    "https://www.espn.com/soccer/transfers-news-and-features/",
+    "https://www.sofascore.com/news?category=transfers",
+    "https://www.marca.com/en/football/transfer-market.html",
+    "https://www.teamtalk.com/".
+    "https://www.footballtransfers.com/us/transfers",
+    "https://www.si.com/soccer/transfers",
+    "https://www.football365.com/transfer-gossip",
+    "https://www.caughtoffside.com/tags/transfer-news-rumours/",
+    "https://footballwhispers.com/transfers/",
+    "https://www.90min.com/categories/transfer",
+    "https://talksport.com/football/transfer-rumours/",
+    "https://www.101greatgoals.com/news/transfers/",
+    "https://bleacherreport.com/transfer-window",
+    "https://www.sportinglife.com/football/transfer-centre",
+    "https://www.sbnation.com/transfer-rumors",
+    "https://www.sportbible.com/transfers",
+    "https://www.mirror.co.uk/sport/football/transfer-news/",
+    "https://thisisfutbol.com/category/transfers/",
+    "https://www.thesun.co.uk/topic/transfer-news/",
+    "https://www.footballshoot.com/",
+    "https://www.foottheball.com/transfers/",
+    "https://goalballlive.com/transfer-news/",
+    "https://www.e360hubs.com/",
+    
+
 ]
 KEYWORDS = re.compile(
-    r"\b(transfer|rumor|rumour|loan|sign|signed|option|bid|fee|medical|out of contract|free agent|mnufc|loons)\b",
+    r"\b(transfer|rumor|rumour|loan|sign|signed|option|bid|fee|medical|out of contract|free agent|mnufc|loons|minnesota united|interest|discussion to sign)\b",
     re.I,
 )
 STATE_FILE = "seen_rumors.json"
