@@ -15,7 +15,7 @@ FEEDS = [
     "https://www.espn.com/soccer/transfers-news-and-features/",
     "https://www.sofascore.com/news?category=transfers/",
     "https://www.marca.com/en/football/transfer-market.html/",
-    "https://www.teamtalk.com/".
+    "https://www.teamtalk.com/",
     "https://www.footballtransfers.com/us/transfers/",
     "https://www.si.com/soccer/transfers/",
     "https://www.football365.com/transfer-gossip/",
@@ -34,7 +34,7 @@ FEEDS = [
     "https://www.footballshoot.com/",
     "https://www.foottheball.com/transfers/",
     "https://goalballlive.com/transfer-news/",
-    "https://www.e360hubs.com/",
+    "https://www.e360hubs.com/"
     
 
 ]
