@@ -42,7 +42,7 @@ KEYWORDS = re.compile(
     r"\b(transfer|rumor|rumour|loan|sign|signed|option|bid|fee|medical|out of contract|free agent|mnufc|loons|minnesota united|interest|discussion to sign)\b",
     re.I,
 )
-STATE_FILE = "seen_rumors.json"
+STATE_FILE = "seen_rumors2.json"
 WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "")
 # DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1584277162134085664/wGPAtBLyIawuNSlKor-j0GA9904VIENFmPOOtRDke9ZdLzk5nqqsKx_AchgQMyXUnLwN")
 
