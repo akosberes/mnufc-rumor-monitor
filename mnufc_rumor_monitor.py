@@ -43,8 +43,8 @@ KEYWORDS = re.compile(
     re.I,
 )
 STATE_FILE = "seen_rumors.json"
-# WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "")
-DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1584277162134085664/wGPAtBLyIawuNSlKor-j0GA9904VIENFmPOOtRDke9ZdLzk5nqqsKx_AchgQMyXUnLwN")
+WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "")
+# DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1584277162134085664/wGPAtBLyIawuNSlKor-j0GA9904VIENFmPOOtRDke9ZdLzk5nqqsKx_AchgQMyXUnLwN")
 
 
 def load_seen() -> set[str]:
@@ -60,12 +60,12 @@ def save_seen(seen: set[str]) -> None:
 
 
 def send_alert(title: str, url: str) -> None:
-    if not DISCORD_WEBHOOK_URL:
+    if not WEBHOOK_URL:
         print(f"[ALERT] {title} -> {url}")
         return
     payload = json.dumps({"content": f"**MNUFC Rumor:** {title}\n{url}"}).encode("utf-8")
     req = urllib.request.Request(
-        DISCORD_WEBHOOK_URL,
+        WEBHOOK_URL,
         data=payload,
         headers={"Content-Type": "application/json"},
         method="POST",
