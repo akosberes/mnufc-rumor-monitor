@@ -1,13 +1,43 @@
 import hashlib
+import html
 import json
 import os
 import re
-import time
+import urllib.parse
 import urllib.request
-import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from html.parser import HTMLParser
 
-FEEDS = [
-    "https://www.mnufc.com/news/topics/transfer-news/",  # swap for RSS if exposed
+# 1. Configuration
+STATE_FILE = "seen_rumors.json"
+DISCORD_WEBHOOK_URL = os.environ.get(
+    "DISCORD_WEBHOOK_URL",
+    "https://discord.com/api/webhooks/1584277162134085664/wGPAtBLyIawuNSlKor-j0GA9904VIENFmPOOtRDke9ZdLzk5nqqsKx_AchgQMyXUnLwN",
+)
+X_BEARER_TOKEN = os.environ.get("X_BEARER_TOKEN", "")
+
+# Add X/Twitter handles (without the @) you want to monitor directly
+X_ACCOUNTS = [
+    "andygreder",
+    "tombogert",
+    "benwright",
+    "CLMerlo",
+    "ManuelVeth",
+    "MNUFC_News",
+    "DiMarzio",
+    "BundesligaSpot",
+    "football_oranje",
+    "nonleaguepaper"
+]
+
+X_SEARCH_QUERY = (
+    '(MNUFC OR "Minnesota United" OR "Loons") '
+    '(transfer OR loan OR sign OR signed OR signing OR bid OR fee OR medical OR "free agent") '
+    '-is:retweet'
+)
+
+TRANSFER_SITES = [
+    "https://www.mnufc.com/news/topics/transfer-news/",
     "https://www.transferfeed.com/clubs/minnesota-united/",
     "https://www.transfermarkt.us/",
     "https://www.fotmob.com/transfers/",
@@ -34,18 +64,62 @@ FEEDS = [
     "https://www.footballshoot.com/",
     "https://www.foottheball.com/transfers/",
     "https://goalballlive.com/transfer-news/",
-    "https://www.e360hubs.com/"
-
+    "https://www.e360hubs.com/",
 ]
-KEYWORDS = re.compile(
-    r"\b(transfer|rumor|rumour|loan|sign|signed|option|bid|fee|medical|out of contract|free agent|mnufc|loons|minnesota united|interest|discussion to sign)\b",
+
+# Sites dedicated purely to MNUFC don't require the team name in every headline
+MNUFC_DEDICATED_DOMAINS = ("mnufc.com", "transferfeed.com/clubs/minnesota-united")
+
+TEAM_RE = re.compile(r"\b(minnesota united|mnufc|loons|allianz field)\b", re.I)
+TRANSFER_RE = re.compile(
+    r"\b(transfer|rumor|rumour|loan|sign|signed|signing|option|bid|fee|medical|"
+    r"out of contract|free agent|dp|tam|gam|deal|target|linked|join|exit|depart)\b",
     re.I,
 )
-STATE_FILE = "seen_rumors.json"
-# WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "")
-DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1584277162134085664/wGPAtBLyIawuNSlKor-j0GA9904VIENFmPOOtRDke9ZdLzk5nqqsKx_AchgQMyXUnLwN")
+
+# Common stopwords stripped when clustering similar rumors from multiple sources
+STOPWORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "minnesota", "united",
+    "mnufc", "loons", "transfer", "rumor", "rumour", "rumors", "rumours", "news",
+    "update", "updates", "report", "reports", "says", "said", "linked", "target",
+    "deal", "sign", "signing", "signed", "loan", "mls", "club", "player", "move",
+    "into", "over", "amid", "after", "near", "close", "could", "will", "have",
+    "has", "are", "was", "were", "new", "more", "latest", "here", "what", "about",
+}
 
 
+# 2. HTML Link Extractor (stdlib only)
+class LinkExtractor(HTMLParser):
+    def __init__(self, base_url: str):
+        super().__init__()
+        self.base_url = base_url
+        self.links: list[tuple[str, str]] = []
+        self._current_href: str | None = None
+        self._current_text: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            attr_dict = dict(attrs)
+            href = attr_dict.get("href")
+            if href:
+                self._current_href = urllib.parse.urljoin(self.base_url, href)
+                self._current_text = []
+
+    def handle_data(self, data: str) -> None:
+        if self._current_href is not None:
+            self._current_text.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._current_href is not None:
+            text = html.unescape(" ".join(self._current_text))
+            text = re.sub(r"\s+", " ", text).strip()
+            if len(text) >= 18:  # skip nav buttons / short labels
+                self.links.append((text, self._current_href))
+            self._current_href = None
+            self._current_text = []
+
+
+# 3. State & Deduplication Helpers
 def load_seen() -> set[str]:
     if not os.path.exists(STATE_FILE):
         return set()
@@ -55,54 +129,198 @@ def load_seen() -> set[str]:
 
 def save_seen(seen: set[str]) -> None:
     with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(sorted(seen), f)
+        json.dump(sorted(seen), f, indent=2)
 
 
-def send_alert(title: str, url: str) -> None:
+def make_key(source: str, text: str, url: str) -> str:
+    norm = re.sub(r"\s+", " ", text.lower()).strip()[:160]
+    return hashlib.sha256(f"{source}|{norm}|{url}".encode("utf-8")).hexdigest()
+
+
+def tokenize(text: str) -> set[str]:
+    words = re.findall(r"[a-z]{3,}", text.lower())
+    return {w for w in words if w not in STOPWORDS}
+
+
+def cluster_items(items: list[dict]) -> list[list[dict]]:
+    """Group new rumor items covering the same story/player across sources."""
+    clusters: list[list[dict]] = []
+    for item in items:
+        tokens = tokenize(item["text"])
+        placed = False
+        for cluster in clusters:
+            rep_tokens = tokenize(cluster[0]["text"])
+            if not tokens or not rep_tokens:
+                continue
+            overlap = len(tokens & rep_tokens)
+            # Match if at least 2 meaningful words overlap (e.g. player's first + last name)
+            # and Jaccard similarity is reasonable
+            jaccard = overlap / len(tokens | rep_tokens)
+            if overlap >= 2 or jaccard >= 0.45:
+                cluster.append(item)
+                placed = True
+                break
+        if not placed:
+            clusters.append([item])
+    return clusters
+
+
+# 4. Discord Webhook (Aggregated Embeds)
+def send_discord_cluster(cluster: list[dict]) -> None:
+    primary = cluster[0]
+    unique_sources = sorted({i["source"] for i in cluster})
+    is_multi = len(cluster) > 1
+    has_tier1 = any(i["tier"] == 1 for i in cluster)
+
     if not DISCORD_WEBHOOK_URL:
-        print(f"[ALERT] {title} -> {url}")
+        print(f"[{'MULTI' if is_multi else 'SINGLE'} | {', '.join(unique_sources)}] {primary['text']}")
         return
-    payload = json.dumps({"content": f"**MNUFC Rumor:** {title}\n{url}"}).encode("utf-8")
+
+    if is_multi:
+        lines = [f"• **[{i['source']}]({i['url']})**: {i['text'][:180]}" for i in cluster[:8]]
+        description = "\n".join(lines)
+        title = f"Aggregated MNUFC Rumor ({len(cluster)} updates)"
+        color = 0x00A859 if has_tier1 else 0xF5A623  # Green if Tier 1 involved, amber for multi-source
+    else:
+        description = primary["text"][:400] + ("…" if len(primary["text"]) > 400 else "")
+        title = f"MNUFC Rumor · {primary['source']}"
+        color = 0x00A859 if has_tier1 else 0x2B90D9
+
+    embed = {
+        "title": title,
+        "description": description[:4000],
+        "url": primary["url"],
+        "color": color,
+        "footer": {"text": f"Sources: {', '.join(unique_sources)[:200]}"},
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+    payload = json.dumps({"embeds": [embed]}).encode("utf-8")
     req = urllib.request.Request(
         DISCORD_WEBHOOK_URL,
         data=payload,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "MNUFC-Rumor-Monitor/2.0",
+        },
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=15):
         pass
 
 
-def parse_rss_items(xml_bytes: bytes) -> list[tuple[str, str]]:
-    root = ET.fromstring(xml_bytes)
-    items = []
-    for item in root.findall(".//item"):
-        title = (item.findtext("title") or "").strip()
-        link = (item.findtext("link") or "").strip()
-        if title:
-            items.append((title, link))
-    return items
+# 5. Pollers
+def fetch_text(url: str, headers: dict | None = None) -> str:
+    req_headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+    }
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, headers=req_headers)
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return resp.read().decode("utf-8", errors="ignore")
+
+
+def poll_sites(seen: set[str]) -> list[dict]:
+    found: list[dict] = []
+    for site_url in TRANSFER_SITES:
+        domain = urllib.parse.urlparse(site_url).netloc.replace("www.", "")
+        is_dedicated = any(d in site_url for d in MNUFC_DEDICATED_DOMAINS)
+        tier = 1 if "mnufc.com" in domain else 2
+
+        try:
+            page_html = fetch_text(site_url)
+            parser = LinkExtractor(site_url)
+            parser.feed(page_html)
+
+            for text, href in parser.links:
+                # Require MNUFC mention on general sites; require transfer keyword everywhere
+                if not is_dedicated and not TEAM_RE.search(text):
+                    continue
+                if not TRANSFER_RE.search(text):
+                    continue
+
+                key = make_key(domain, text, href)
+                if key not in seen:
+                    seen.add(key)
+                    found.append({
+                        "source": domain,
+                        "text": text,
+                        "url": href,
+                        "tier": tier,
+                    })
+        except Exception as exc:
+            print(f"[WARN] Site {domain} failed: {exc}")
+    return found
+
+
+def poll_twitter(seen: set[str]) -> list[dict]:
+    if not X_BEARER_TOKEN:
+        return []
+
+    found: list[dict] = []
+    headers = {"Authorization": f"Bearer {X_BEARER_TOKEN}"}
+
+    # 1. General MNUFC transfer search
+    queries = [(X_SEARCH_QUERY, "X / Twitter", 2)]
+
+    # 2. Specific Twitter accounts you add to X_ACCOUNTS
+    for handle in X_ACCOUNTS:
+        clean = handle.lstrip("@")
+        queries.append((
+            f"from:{clean} (MNUFC OR \"Minnesota United\" OR Loons OR transfer OR loan OR signing) -is:retweet",
+            f"X @{clean}",
+            1,
+        ))
+
+    for query, source_label, tier in queries:
+        params = urllib.parse.urlencode({
+            "query": query,
+            "max_results": 20,
+            "tweet.fields": "created_at,author_id",
+        })
+        url = f"https://api.twitter.com/2/tweets/search/recent?{params}"
+        try:
+            data = json.loads(fetch_text(url, headers=headers))
+            for tweet in data.get("data", []):
+                tweet_id = tweet.get("id", "")
+                text = (tweet.get("text") or "").strip()
+                if not text:
+                    continue
+                tweet_url = f"https://x.com/i/web/status/{tweet_id}"
+                key = make_key(source_label, text, tweet_url)
+                if key not in seen:
+                    seen.add(key)
+                    found.append({
+                        "source": source_label,
+                        "text": text,
+                        "url": tweet_url,
+                        "tier": tier,
+                    })
+        except Exception as exc:
+            print(f"[WARN] {source_label} failed: {exc}")
+
+    return found
 
 
 def run_once() -> None:
     seen = load_seen()
-    for url in FEEDS:
-        if not url.endswith((".xml", ".rss")):
-            continue
+    new_items = []
+    new_items.extend(poll_sites(seen))
+    new_items.extend(poll_twitter(seen))
+
+    for cluster in cluster_items(new_items):
         try:
-            with urllib.request.urlopen(url, timeout=15) as resp:
-                for title, link in parse_rss_items(resp.read()):
-                    if not KEYWORDS.search(title):
-                        continue
-                    key = hashlib.sha256(f"{title}|{link}".encode("utf-8")).hexdigest()
-                    if key not in seen:
-                        send_alert(title, link)
-                        seen.add(key)
+            send_discord_cluster(cluster)
         except Exception as exc:
-            print(f"[WARN] Failed {url}: {exc}")
+            print(f"[WARN] Discord webhook failed: {exc}")
+
     save_seen(seen)
 
 
 if __name__ == "__main__":
     run_once()
-    time.sleep(0)
