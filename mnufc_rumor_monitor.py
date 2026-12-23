@@ -35,16 +35,15 @@ FEEDS = [
     "https://www.foottheball.com/transfers/",
     "https://goalballlive.com/transfer-news/",
     "https://www.e360hubs.com/"
-    
 
 ]
 KEYWORDS = re.compile(
     r"\b(transfer|rumor|rumour|loan|sign|signed|option|bid|fee|medical|out of contract|free agent|mnufc|loons|minnesota united|interest|discussion to sign)\b",
     re.I,
 )
-STATE_FILE = "seen_rumors2.json"
-WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "")
-# DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1584277162134085664/wGPAtBLyIawuNSlKor-j0GA9904VIENFmPOOtRDke9ZdLzk5nqqsKx_AchgQMyXUnLwN")
+STATE_FILE = "seen_rumors.json"
+# WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "")
+DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1584277162134085664/wGPAtBLyIawuNSlKor-j0GA9904VIENFmPOOtRDke9ZdLzk5nqqsKx_AchgQMyXUnLwN")
 
 
 def load_seen() -> set[str]:
@@ -60,12 +59,12 @@ def save_seen(seen: set[str]) -> None:
 
 
 def send_alert(title: str, url: str) -> None:
-    if not WEBHOOK_URL:
+    if not DISCORD_WEBHOOK_URL:
         print(f"[ALERT] {title} -> {url}")
         return
     payload = json.dumps({"content": f"**MNUFC Rumor:** {title}\n{url}"}).encode("utf-8")
     req = urllib.request.Request(
-        WEBHOOK_URL,
+        DISCORD_WEBHOOK_URL,
         data=payload,
         headers={"Content-Type": "application/json"},
         method="POST",
