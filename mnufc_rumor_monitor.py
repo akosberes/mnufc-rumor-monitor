@@ -12,10 +12,7 @@ from html.parser import HTMLParser
 
 # 1. Configuration
 STATE_FILE = "seen_rumors.json"
-DISCORD_WEBHOOK_URL = os.environ.get(
-    "DISCORD_WEBHOOK_URL",
-    "https://discord.com/api/webhooks/1584277162134085664/wGPAtBLyIawuNSlKor-j0GA9904VIENFmPOOtRDke9ZdLzk5nqqsKx_AchgQMyXUnLwN",
-)
+DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
 X_BEARER_TOKEN = os.environ.get("X_BEARER_TOKEN", "")
 
 # Add X/Twitter handles (without the @) you want to monitor directly
