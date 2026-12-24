@@ -2,8 +2,8 @@ name: Poll MNUFC Transfer Rumors
 
 on:
   schedule:
-    # Runs every 30 minutes (UTC)
-    - cron: "*/30 * * * *"
+    # Runs every 20 minutes (UTC)
+    - cron: "*/20 * * * *"
   # Allows manual runs from the Actions tab for testing
   workflow_dispatch:
 
