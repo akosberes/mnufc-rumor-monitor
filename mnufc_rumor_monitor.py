@@ -15,6 +15,12 @@ STATE_FILE = "seen_rumors.json"
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
 X_BEARER_TOKEN = os.environ.get("X_BEARER_TOKEN", "")
 
+# BEFORE
+from datetime import datetime, timezone
+# AFTER
+from datetime import datetime, timedelta, timezone
+MAX_AGE_DAYS = 7
+
 # Add X/Twitter handles (without the @) you want to monitor directly
 X_ACCOUNTS = [
     "andygreder",
@@ -227,6 +233,39 @@ def send_discord_cluster(cluster: list[dict]) -> None:
     with urllib.request.urlopen(req, timeout=15):
         pass
 
+def cutoff_utc(days: int = MAX_AGE_DAYS) -> datetime:
+    return datetime.now(timezone.utc) - timedelta(days=days)
+
+
+def parse_iso_timestamp(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def extract_url_date(url: str) -> datetime | None:
+    """Best-effort date check for URLs containing /YYYY/MM/DD/ or /YYYY/MM/."""
+    m = re.search(r"/(20\d{2})/(\d{2})/(\d{2})(?:/|$)", url)
+    if m:
+        try:
+            return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def is_fresh(published_at: datetime | None, days: int = MAX_AGE_DAYS) -> bool:
+    """True if undated (for scraped links) or published within the last N days."""
+    if published_at is None:
+        return True
+    return published_at >= cutoff_utc(days)
+
 
 # 5. Pollers
 
@@ -246,6 +285,7 @@ def send_discord_cluster(cluster: list[dict]) -> None:
 #    with urllib.request.urlopen(req, timeout=20) as resp:
 #        return resp.read().decode("utf-8", errors="ignore")
 #
+
 
 def fetch_via_scraperapi(target_url: str, render_js: bool = True) -> str:
     """Fallback fetch using ScraperAPI when urllib is blocked or hits JS/Cloudflare."""
@@ -320,6 +360,13 @@ def poll_sites(seen: set[str]) -> list[dict]:
                 if not TRANSFER_RE.search(text):
                     continue
 
+                # NEW: Skip links whose URL date is older than 7 days
+                url_dt = extract_url_date(href)
+                if not is_fresh(url_dt):
+                    continue
+
+                key = make_key(domain, text, href)
+
                 key = make_key(domain, text, href)
                 if key not in seen:
                     seen.add(key)
@@ -352,10 +399,13 @@ def poll_twitter(seen: set[str]) -> list[dict]:
             f"X @{clean}",
             1,
         ))
-
+        
+    start_time_iso = cutoff_utc().strftime("%Y-%m-%dT%H:%M:%SZ")
+    
     for query, source_label, tier in queries:
         params = urllib.parse.urlencode({
             "query": query,
+            "start_time": start_time_iso,
             "max_results": 20,
             "tweet.fields": "created_at,author_id",
         })
@@ -363,6 +413,9 @@ def poll_twitter(seen: set[str]) -> list[dict]:
         try:
             data = json.loads(fetch_text(url, headers=headers))
             for tweet in data.get("data", []):
+                created_dt = parse_iso_timestamp(tweet.get("created_at"))
+                if not is_fresh(created_dt):
+                    continue
                 tweet_id = tweet.get("id", "")
                 text = (tweet.get("text") or "").strip()
                 if not text:
