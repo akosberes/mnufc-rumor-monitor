@@ -26,6 +26,13 @@ X_ACCOUNTS = [
     "DiMarzio",
     "BundesligaSpot",
     "football_oranje",
+    "BurleJunior",
+    "Record_portugal",
+    "MatteMotetto",
+    "Marca",
+    "Yagosaboncuoglu",
+    "Solofichajes123",
+    "Footmercato",
     "nonleaguepaper"
 ]
 
