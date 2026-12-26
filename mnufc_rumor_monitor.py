@@ -39,6 +39,7 @@ X_ACCOUNTS = [
     "Yagosaboncuoglu",
     "Solofichajes123",
     "Footmercato",
+    "Joost_Blaauwhof",
     "nonleaguepaper"
 ]
 
